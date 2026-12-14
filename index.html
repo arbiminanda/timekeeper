@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Time Keeper</title>
+<meta name="claude:search" content="Aplikasi time keeper untuk acara. Susun rundown, atur durasi tiap sesi, jalankan hitung mundur per sesi termasuk overtime, dan pantau sisa waktu seluruh acara. Juga disebut timer rundown atau stage timer.">
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#14213d;--mute:#5b6781;--line:#d5dbe6;--go:#1d4ed8;--over:#c81e1e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1526;--card:#18223a;--ink:#eef2fb;--mute:#9aa7c4;--line:#2d3a59;--go:#3b6ef0;--over:#ff6262;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0e1526;--card:#18223a;--ink:#eef2fb;--mute:#9aa7c4;--line:#2d3a59;--go:#3b6ef0;--over:#ff6262;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}
+section{background:var(--card);border-radius:14px;padding:16px;margin-bottom:12px}
+h1{font-size:1.2rem;margin:0 0 12px}
+#clock{font-size:clamp(4rem,24vw,7.5rem);font-weight:800;font-variant-numeric:tabular-nums;text-align:center;line-height:1.1}
+#stage{text-align:center;border:4px solid transparent}
+#stage.over{border-color:var(--over)}#stage.over #clock,.bad{color:var(--over)}
+#name{font-size:1.3rem;font-weight:700;overflow-wrap:anywhere}
+.mute{color:var(--mute);font-size:.9rem}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:9px;background:var(--card);padding:10px;min-width:0}
+button{cursor:pointer;font-weight:600}
+.row>.wide{flex:1}
+.main{background:var(--go);border-color:var(--go);color:#fff}
+input[type=number]{width:64px;text-align:right}
+li{list-style:none;border-top:1px solid var(--line);padding:6px 0}
+li.now{border-left:4px solid var(--go);padding-left:8px}
+li.done input.n{color:var(--mute);text-decoration:line-through}
+ul{padding:0;margin:0}
+li .row{margin-top:4px}
+.total{display:flex;justify-content:space-between;gap:8px;margin-top:4px}
+.total b{font-variant-numeric:tabular-nums;font-size:1.2rem}
+</style>
+</head>
+<body>
+<main>
+<section id="stage">
+  <div class="mute" id="pos"></div>
+  <div id="name"></div>
+  <div id="clock" role="timer"></div>
+  <div class="mute" id="next"></div>
+  <div class="row"><button class="main wide" id="play"></button><button class="wide" id="skip">Selesai, lanjut</button></div>
+  <div class="row"><button class="wide" id="prev">Sesi sebelumnya</button><button id="minus">−1 mnt</button><button id="plus">+1 mnt</button></div>
+</section>
+<section>
+  <div class="total">Sisa durasi acara <b id="left"></b></div>
+  <div class="total">Total rundown <b id="plan"></b></div>
+  <div class="total">Perkiraan selisih <b id="diff"></b></div>
+</section>
+<section>
+  <h1>Rundown</h1>
+  <ul id="list"></ul>
+  <div class="row"><input class="wide" id="newName" placeholder="Nama sesi" aria-label="Nama sesi"></div>
+  <div class="row"><input type="number" id="newM" min="0" placeholder="0" aria-label="Menit">mnt<input type="number" id="newS" min="0" max="59" placeholder="0" aria-label="Detik">dtk<button class="main wide" id="add">Tambah sesi</button></div>
+  <div class="row"><button class="wide" id="reset">Ulangi acara dari awal</button></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const mk=(n,d)=>({n,d,used:0,done:false});
+let S={items:[mk('Intro Puisi',120),mk('Presentasi ke-1',480),mk('Tanya jawab',300)],i:0,start:null};
+try{const x=JSON.parse(localStorage.getItem('tk'));if(x&&Array.isArray(x.items))S=x}catch(e){}
+const save=()=>{try{localStorage.setItem('tk',JSON.stringify(S))}catch(e){}};
+const cur=()=>S.items[S.i];
+const used=(t,k)=>t.used+(k===S.i&&S.start?(Date.now()-S.start)/1000:0);
+const fmt=s=>{const neg=s<0,a=neg?Math.floor(-s):Math.ceil(s),h=Math.floor(a/3600),m=Math.floor(a/60)%60,p=v=>String(v).padStart(2,'0');return(neg&&a?'−':'')+(h?h+':':'')+p(m)+':'+p(a%60)};
+let lock;
+async function awake(){try{if(S.start)lock=await navigator.wakeLock.request('screen');else if(lock)await lock.release()}catch(e){}}
+function pause(){const t=cur();if(t&&S.start)t.used=used(t,S.i);S.start=null}
+function go(k,run){pause();S.i=k;const t=cur();if(t){if(t.done){t.done=false;t.used=0}if(run)S.start=Date.now()}render();awake()}
+function tick(){
+  const t=cur(),r=t?t.d-used(t,S.i):0;
+  $('clock').textContent=fmt(r);$('stage').classList.toggle('over',r<0);
+  $('pos').textContent=t?`Sesi ${S.i+1} dari ${S.items.length}${r<0?' · OVERTIME':''}`:'';
+  let left=0,diff=0,total=0;
+  S.items.forEach((x,k)=>{total+=x.d;const u=used(x,k);if(x.done)diff+=u-x.d;else{left+=Math.max(0,x.d-u);diff+=Math.max(0,u-x.d)}});
+  $('left').textContent=fmt(left);$('plan').textContent=fmt(total);
+  const v=Math.round(diff);
+  $('diff').textContent=v>0?'Molor '+fmt(v):v<0?'Lebih cepat '+fmt(-v):'Tepat waktu';
+  $('diff').className=v>0?'bad':'';
+}
+function render(){
+  const t=cur(),n=S.items[S.i+1];
+  $('name').textContent=t?t.n:S.items.length?'Acara selesai':'Tambahkan sesi di bawah';
+  $('next').textContent=n?`Berikutnya: ${n.n} (${fmt(n.d)})`:'';
+  $('play').textContent=S.start?'Jeda':t&&t.used?'Lanjutkan':'Mulai';
+  $('play').disabled=$('skip').disabled=$('plus').disabled=$('minus').disabled=!t;
+  $('prev').disabled=!S.i;
+  $('list').textContent='';
+  S.items.forEach((x,k)=>{
+    const li=document.createElement('li');li.className=k===S.i?'now':x.done?'done':'';
+    li.innerHTML=`<div class="row"><input class="wide n" aria-label="Nama sesi"><button aria-label="Naikkan">↑</button><button aria-label="Hapus">✕</button></div><div class="row"><input type="number" min="0" aria-label="Menit">mnt<input type="number" min="0" aria-label="Detik">dtk<span class="wide mute"></span><button>Pilih</button></div>`;
+    const [nm,m,s]=li.querySelectorAll('input'),[up,del,pick]=li.querySelectorAll('button');
+    nm.value=x.n;m.value=Math.floor(x.d/60);s.value=x.d%60;
+    if(x.done)li.querySelector('span').textContent='Terpakai '+fmt(x.used);
+    nm.onchange=()=>{x.n=nm.value;render()};
+    m.onchange=s.onchange=()=>{x.d=Math.max(0,Math.round(+m.value*60+ +s.value));render()};
+    up.disabled=!k;
+    up.onclick=()=>{const c=cur();[S.items[k-1],S.items[k]]=[x,S.items[k-1]];if(c)S.i=S.items.indexOf(c);render()};
+    del.onclick=()=>{if(del.textContent==='✕'){del.textContent='Hapus?';return}if(k===S.i)S.start=null;S.items.splice(k,1);if(k<S.i)S.i--;render();awake()};
+    pick.onclick=()=>go(k,false);
+    $('list').append(li);
+  });
+  save();tick();
+}
+$('play').onclick=()=>{if(S.start)pause();else{cur().done=false;S.start=Date.now()}render();awake()};
+$('skip').onclick=()=>{const run=!!S.start;pause();cur().done=true;go(S.i+1,run)};
+$('prev').onclick=()=>go(S.i-1,false);
+$('plus').onclick=()=>{cur().d+=60;render()};
+$('minus').onclick=()=>{cur().d=Math.max(0,cur().d-60);render()};
+$('add').onclick=()=>{const d=Math.max(0,Math.round(+$('newM').value*60+ +$('newS').value));if(!d){$('newM').focus();return}S.items.push(mk($('newName').value.trim()||'Sesi '+(S.items.length+1),d));$('newName').value=$('newM').value=$('newS').value='';render()};
+$('reset').onclick=e=>{const b=e.target;if(!b.dataset.ok){b.dataset.ok=1;b.textContent='Ketuk lagi untuk mengulang';return}delete b.dataset.ok;b.textContent='Ulangi acara dari awal';S.items.forEach(x=>{x.used=0;x.done=false});S.start=null;S.i=0;render();awake()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)awake()});
+setInterval(tick,250);render();
+</script>
+</body>
+</html>
